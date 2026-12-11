@@ -47,7 +47,7 @@ COUNTER_CATEGORY = "66761d96ee97d6a2169dce98"        # "Counter"
 COURSE_ITEM = "640021363a0d11003c986773"             # "Course reservation" (¥20,000)
 CHECK_EVERY_MIN = 5
 # Until this time (unix seconds) also send a quiet "nothing open yet" ping each check.
-STATUS_PINGS_UNTIL = 1796962698
+STATUS_PINGS_UNTIL = 1797006339
 # -----------------------------------------------------------------------------
 
 BASE = f"https://www.tablecheck.com/en/shops/{SHOP}"
