@@ -21,6 +21,7 @@ import argparse
 import datetime as dt
 import http.cookiejar
 import json
+import os
 import platform
 import random
 import re
@@ -176,7 +177,6 @@ def main():
     ap.add_argument("--no-open", action="store_true",
                     help="don't open the booking page when something is found")
     args = ap.parse_args()
-    import os
     args.ntfy = args.ntfy or os.environ.get("NTFY_TOPIC") or None
     if os.environ.get("GITHUB_ACTIONS"):
         args.once, args.no_open = True, True
@@ -211,6 +211,18 @@ def main():
         except Exception as e:
             errors_in_a_row += 1
             print(f"  check failed: {e}")
+            blocked = "403" in str(e) or "429" in str(e) or "token" in str(e)
+            why = ("TableCheck seems to be blocking the watcher"
+                   if blocked else "A check failed")
+            if os.environ.get("GITHUB_ACTIONS"):
+                # Each GitHub run is separate, so alert on the failure itself,
+                # but at most about once an hour (runs in the first 6 min of the hour).
+                if args.ntfy and (dt.datetime.utcnow().minute < 6
+                                  or time.time() < STATUS_PINGS_UNTIL):
+                    send_ntfy(args.ntfy, "Jambo watcher: possibly blocked",
+                              f"{why}: {str(e)[:150]}. Alerts may not work until this clears.",
+                              priority="high", tags="warning")
+                sys.exit(1)   # mark the run red in the Actions tab
             if errors_in_a_row == 3:
                 notify("Jambo watcher having trouble",
                        f"3 checks in a row failed: {e}", args.ntfy)
