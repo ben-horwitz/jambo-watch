@@ -178,8 +178,13 @@ def main():
                     help="don't open the booking page when something is found")
     args = ap.parse_args()
     args.ntfy = args.ntfy or os.environ.get("NTFY_TOPIC") or None
-    if os.environ.get("GITHUB_ACTIONS"):
-        args.once, args.no_open = True, True
+    in_actions = bool(os.environ.get("GITHUB_ACTIONS"))
+    deadline = None
+    if in_actions:
+        args.no_open = True
+        # Check every CHECK_EVERY_MIN inside this one run, then exit so the
+        # workflow can start the next run itself (GitHub's cron is unreliable).
+        deadline = time.time() + int(os.environ.get("LOOP_MINUTES", "330")) * 60
 
     print(f"Watching Jambo Hanare: {ADULTS} adults · Counter · Course · "
           f"{', '.join(f'{d:%b %-d}' + ('*' if d in DATE_NOTES else '') for d in DATES)}, every {CHECK_EVERY_MIN} min. Ctrl+C to stop.")
@@ -213,21 +218,21 @@ def main():
             print(f"  check failed: {e}")
             blocked = "403" in str(e) or "429" in str(e) or "token" in str(e)
             why = ("TableCheck seems to be blocking the watcher"
-                   if blocked else "A check failed")
-            if os.environ.get("GITHUB_ACTIONS"):
-                # Each GitHub run is separate, so alert on the failure itself,
-                # but at most about once an hour (runs in the first 6 min of the hour).
-                if args.ntfy and (dt.datetime.utcnow().minute < 6
-                                  or time.time() < STATUS_PINGS_UNTIL):
+                   if blocked else "Checks are failing")
+            # Alert after 3 failures in a row, then about once an hour while it lasts.
+            if errors_in_a_row == 3 or (errors_in_a_row > 3 and errors_in_a_row % 12 == 0):
+                if args.ntfy:
                     send_ntfy(args.ntfy, "Jambo watcher: possibly blocked",
                               f"{why}: {str(e)[:150]}. Alerts may not work until this clears.",
                               priority="high", tags="warning")
-                sys.exit(1)   # mark the run red in the Actions tab
-            if errors_in_a_row == 3:
-                notify("Jambo watcher having trouble",
-                       f"3 checks in a row failed: {e}", args.ntfy)
+                if not in_actions:
+                    notify("Jambo watcher having trouble",
+                           f"3 checks in a row failed: {e}", None)
 
         if args.once:
+            break
+        if deadline and time.time() + CHECK_EVERY_MIN * 60 > deadline:
+            print("Loop time used up; handing off to the next run.")
             break
         # small jitter so it isn't exactly every 300s
         time.sleep(CHECK_EVERY_MIN * 60 + random.randint(-20, 20))
