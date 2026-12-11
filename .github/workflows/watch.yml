@@ -1,21 +1,38 @@
 name: Jambo Hanare watcher
 on:
+  workflow_dispatch: {}      # each run starts the next one itself (last step)
   schedule:
-    - cron: "2-59/5 * * * *"   # every 5 minutes, offset from :00 (GitHub may delay runs)
-  workflow_dispatch: {}      # lets you run it by hand from the Actions tab
+    - cron: "17 * * * *"     # hourly backup, if GitHub ever runs it
 concurrency:
   group: jambo-watch
   cancel-in-progress: false
+permissions:
+  actions: write             # lets a run start the next run
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Check TableCheck for Feb 1-7 counter course
+      - name: Check TableCheck every 5 min for ~5.5 hours
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          LOOP_MINUTES: "330"
         run: python3 jambo_watch.py
+      - name: Start the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run watch.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Warn phone if the chain broke
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl -s -H "Title: Jambo watcher stopped" -H "Priority: high" -H "Tags: warning" \
+            -d "The watcher hit an error and may not restart. Check github.com/${GITHUB_REPOSITORY}/actions" \
+            "https://ntfy.sh/$NTFY_TOPIC"
