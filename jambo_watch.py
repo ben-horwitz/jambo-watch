@@ -151,20 +151,24 @@ def run_check(client):
     """Return list of (date, label) that are open right now."""
     client.start_session()          # fresh token/cookie each round
     found = []
-    for d in DATES:
+    dates = DATES[:]
+    random.shuffle(dates)              # different order every check
+    for d in dates:
         slots = client.time_slots(d)
-        time.sleep(random.uniform(2.0, 3.5))
+        time.sleep(random.uniform(1.5, 5.0))
         if not slots:
             print(f"  {day_label(d)}: no times listed")
             continue
         open_here = []
+        slots = list(slots)
+        random.shuffle(slots)
         for label, epoch in slots:
             ok, raw = client.is_available(epoch)
             if ok:
                 open_here.append(label)
                 found.append((d, label))
                 print(f"  {d:%b %d} {label}: reply {raw}")
-            time.sleep(random.uniform(2.0, 3.5))
+            time.sleep(random.uniform(1.5, 5.0))
         status = ", ".join(open_here) if open_here else "full"
         print(f"  {day_label(d)}: {status}")
     return found
@@ -240,8 +244,8 @@ def main():
         if deadline and time.time() + wait_min * 60 > deadline:
             print("Loop time used up; handing off to the next run.")
             break
-        print(f"  next check in about {wait_min} min", flush=True)
-        time.sleep(wait_min * 60 + random.randint(-30, 30))
+        print(f"  next check in about {wait_min} min (±3)", flush=True)
+        time.sleep(wait_min * 60 + random.randint(-180, 180))   # ±3 min
 
 
 if __name__ == "__main__":
