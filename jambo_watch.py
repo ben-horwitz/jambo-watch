@@ -48,7 +48,7 @@ COURSE_ITEM = "640021363a0d11003c986773"             # "Course reservation" (¥2
 CHECK_EVERY_MIN = 15
 BACKOFF_MIN = 30          # wait this long after TableCheck says "too many requests"
 # Until this time (unix seconds) also send a quiet "nothing open yet" ping each check.
-STATUS_PINGS_UNTIL = 1797006339
+STATUS_PINGS_UNTIL = 1797009614
 # -----------------------------------------------------------------------------
 
 BASE = f"https://www.tablecheck.com/en/shops/{SHOP}"
@@ -200,7 +200,7 @@ def main():
             found = run_check(client)
             if errors_in_a_row >= 3 and args.ntfy:
                 send_ntfy(args.ntfy, "Jambo watcher: working again",
-                          "Checks are getting through again.", priority="default", tags="white_check_mark")
+                          "Checks are getting through again.", priority="high", tags="white_check_mark")
             errors_in_a_row = 0
             wait_min = CHECK_EVERY_MIN
             new = [f for f in found if f not in already_alerted]
@@ -217,7 +217,7 @@ def main():
                 if time.time() < STATUS_PINGS_UNTIL and args.ntfy:
                     send_ntfy(args.ntfy, "Jambo watcher: still looking",
                               f"Checked {len(DATES)} dates at {dt.datetime.now(JST):%H:%M} Tokyo time - nothing open yet.",
-                              priority="low", tags="hourglass")
+                              priority="high", tags="hourglass")
         except Exception as e:
             errors_in_a_row += 1
             print(f"  check failed: {e}")
