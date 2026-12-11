@@ -1,0 +1,21 @@
+name: Jambo Hanare watcher
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # every 5 minutes (GitHub may delay runs a few minutes)
+  workflow_dispatch: {}      # lets you run it by hand from the Actions tab
+concurrency:
+  group: jambo-watch
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check TableCheck for Feb 1-7 counter course
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python3 jambo_watch.py
