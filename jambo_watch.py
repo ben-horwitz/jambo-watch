@@ -3,7 +3,7 @@
 Watch Yakiniku Jambo Hanare (TableCheck) for an open table:
   2 adults · Counter · "Course reservation" (Chateaubriand course) · Feb 1–7, 2027
 
-Every 5 minutes it asks TableCheck the same question the booking page asks
+Every 15 minutes it asks TableCheck the same question the booking page asks
 when you pick a date + time, for every time slot on every date, and alerts you
 the moment any slot comes back available.
 
@@ -45,7 +45,8 @@ def day_label(d):
 ADULTS = 2
 COUNTER_CATEGORY = "66761d96ee97d6a2169dce98"        # "Counter"
 COURSE_ITEM = "640021363a0d11003c986773"             # "Course reservation" (¥20,000)
-CHECK_EVERY_MIN = 5
+CHECK_EVERY_MIN = 15
+BACKOFF_MIN = 30          # wait this long after TableCheck says "too many requests"
 # Until this time (unix seconds) also send a quiet "nothing open yet" ping each check.
 STATUS_PINGS_UNTIL = 1797006339
 # -----------------------------------------------------------------------------
@@ -152,7 +153,7 @@ def run_check(client):
     found = []
     for d in DATES:
         slots = client.time_slots(d)
-        time.sleep(random.uniform(0.4, 0.9))
+        time.sleep(random.uniform(2.0, 3.5))
         if not slots:
             print(f"  {day_label(d)}: no times listed")
             continue
@@ -163,7 +164,7 @@ def run_check(client):
                 open_here.append(label)
                 found.append((d, label))
                 print(f"  {d:%b %d} {label}: reply {raw}")
-            time.sleep(random.uniform(0.4, 0.9))
+            time.sleep(random.uniform(2.0, 3.5))
         status = ", ".join(open_here) if open_here else "full"
         print(f"  {day_label(d)}: {status}")
     return found
@@ -197,7 +198,11 @@ def main():
         print(f"[{stamp}] checking…", flush=True)
         try:
             found = run_check(client)
+            if errors_in_a_row >= 3 and args.ntfy:
+                send_ntfy(args.ntfy, "Jambo watcher: working again",
+                          "Checks are getting through again.", priority="default", tags="white_check_mark")
             errors_in_a_row = 0
+            wait_min = CHECK_EVERY_MIN
             new = [f for f in found if f not in already_alerted]
             if new:
                 msg = "; ".join(f"{day_label(d)} {t}" for d, t in new)
@@ -216,11 +221,12 @@ def main():
         except Exception as e:
             errors_in_a_row += 1
             print(f"  check failed: {e}")
+            wait_min = BACKOFF_MIN if "429" in str(e) else CHECK_EVERY_MIN
             blocked = "403" in str(e) or "429" in str(e) or "token" in str(e)
             why = ("TableCheck seems to be blocking the watcher"
                    if blocked else "Checks are failing")
             # Alert after 3 failures in a row, then about once an hour while it lasts.
-            if errors_in_a_row == 3 or (errors_in_a_row > 3 and errors_in_a_row % 12 == 0):
+            if errors_in_a_row == 3 or (errors_in_a_row > 3 and errors_in_a_row % 6 == 0):
                 if args.ntfy:
                     send_ntfy(args.ntfy, "Jambo watcher: possibly blocked",
                               f"{why}: {str(e)[:150]}. Alerts may not work until this clears.",
@@ -231,11 +237,11 @@ def main():
 
         if args.once:
             break
-        if deadline and time.time() + CHECK_EVERY_MIN * 60 > deadline:
+        if deadline and time.time() + wait_min * 60 > deadline:
             print("Loop time used up; handing off to the next run.")
             break
-        # small jitter so it isn't exactly every 300s
-        time.sleep(CHECK_EVERY_MIN * 60 + random.randint(-20, 20))
+        print(f"  next check in about {wait_min} min", flush=True)
+        time.sleep(wait_min * 60 + random.randint(-30, 30))
 
 
 if __name__ == "__main__":
