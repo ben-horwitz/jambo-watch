@@ -48,7 +48,7 @@ COURSE_ITEM = "640021363a0d11003c986773"             # "Course reservation" (¥2
 CHECK_EVERY_MIN = 15
 BACKOFF_MIN = 30          # wait this long after TableCheck says "too many requests"
 # Until this time (unix seconds) also send a quiet "nothing open yet" ping each check.
-STATUS_PINGS_UNTIL = 1797009614
+STATUS_PINGS_UNTIL = 1797012600   # 1:10 PM ET Dec 11
 # -----------------------------------------------------------------------------
 
 BASE = f"https://www.tablecheck.com/en/shops/{SHOP}"
