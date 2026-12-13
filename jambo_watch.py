@@ -49,8 +49,9 @@ CHECK_EVERY_MIN = 30
 BACKOFF_MIN = 45          # wait this long after TableCheck says "too many requests"
 # Only these dinner start times (Tokyo time), inclusive.
 EARLIEST, LATEST = (18, 0), (20, 0)      # 6:00 PM – 8:00 PM
-# Send a phone update after every check, even when nothing is open.
-REPORT_EVERY_CHECK = True
+# Only notify when something new shows up (no routine 'still looking' pings).
+REPORT_EVERY_CHECK = False
+TRIP_DATES = set(DATES)
 # -----------------------------------------------------------------------------
 
 BASE = f"https://www.tablecheck.com/en/shops/{SHOP}"
@@ -114,6 +115,37 @@ class Client:
         # else as open, so an unfamiliar "yes" reply still triggers an alert.
         return data.get("status") != "failure", data
 
+    def suggestions(self, epoch):
+        """What the site's popup suggests when a time is full:
+        'No tables ... but Feb 09, 2027 (Tue) 9:00 PM is available'."""
+        q = self._params([("reservation[start_at_epoch]", str(epoch)),
+                          ("reservation[service_category]", COUNTER_CATEGORY),
+                          ("alternative", "other_day")])
+        data = json.loads(self._get(f"{BASE}/available?{q}", json_mode=True))
+        out = []
+        if data.get("status") == "other_day":
+            for item in data.get("data") or []:
+                label = item.get("t_datetime")
+                day = item.get("t_start_date")
+                if label:
+                    out.append((label, day))
+        return out
+
+
+def already_sent(topic):
+    """Messages already pushed to this ntfy topic in the last 12 hours, so a
+    restarted run doesn't repeat alerts it (or an earlier run) already sent."""
+    if not topic:
+        return ""
+    try:
+        req = urllib.request.Request(f"https://ntfy.sh/{topic}/json?poll=1&since=12h",
+                                     headers={"User-Agent": "jambo-watch"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:
+        print(f"  (couldn't read past alerts: {e})")
+        return ""
+
 
 def notify(title, msg, ntfy_topic=None):
     print(f"\n🔔 {title}: {msg}\n", flush=True)
@@ -153,6 +185,7 @@ def run_check(client):
     """Return list of (date, label) that are open right now."""
     client.start_session()          # fresh token/cookie each round
     found = []
+    suggested = {}
     dates = DATES[:]
     random.shuffle(dates)              # different order every check
     for d in dates:
@@ -175,7 +208,15 @@ def run_check(client):
             time.sleep(random.uniform(1.5, 5.0))
         status = ", ".join(open_here) if open_here else "full"
         print(f"  {day_label(d)}: {status}")
-    return found
+        if slots and not open_here:
+            # ask the same "other day?" question the site's popup asks
+            probe = next((ep for lab, ep in slots
+                          if dt.datetime.fromtimestamp(ep, JST).hour == 19), slots[0][1])
+            for label, day in client.suggestions(probe):
+                suggested[label] = day
+                print(f"    site suggests: {label}")
+            time.sleep(random.uniform(1.5, 5.0))
+    return found, suggested
 
 
 def main():
@@ -199,19 +240,22 @@ def main():
           f"{', '.join(f'{d:%b %-d}' + ('*' if d in DATE_NOTES else '') for d in DATES)}, every {CHECK_EVERY_MIN} min. Ctrl+C to stop.")
     client = Client()
     already_alerted = set()
+    history = already_sent(args.ntfy)      # what's already on your phone
+    seen_suggestions = set()
     errors_in_a_row = 0
 
     while True:
         stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
         print(f"[{stamp}] checking…", flush=True)
         try:
-            found = run_check(client)
+            found, suggested = run_check(client)
             if errors_in_a_row >= 3 and args.ntfy:
                 send_ntfy(args.ntfy, "Jambo watcher: working again",
                           "Checks are getting through again.", priority="high", tags="white_check_mark")
             errors_in_a_row = 0
             wait_min = CHECK_EVERY_MIN
-            new = [f for f in found if f not in already_alerted]
+            new = [f for f in found if f not in already_alerted
+                   and f"{day_label(f[0])} {f[1]}" not in history]
             if new:
                 msg = "; ".join(f"{day_label(d)} {t}" for d, t in new)
                 notify("Jambo Hanare counter course OPEN", msg, args.ntfy)
@@ -220,6 +264,24 @@ def main():
                 already_alerted.update(new)
             # forget slots that filled back up, so a re-opening alerts again
             already_alerted &= set(found)
+
+            # The site's "but <other date> is available" popup
+            fresh = [lab for lab in suggested
+                     if lab not in seen_suggestions and lab not in history]
+            if fresh and args.ntfy:
+                lines = []
+                for lab in fresh:
+                    day = suggested[lab]
+                    try:
+                        in_trip = dt.date.fromisoformat(day) in TRIP_DATES
+                    except Exception:
+                        in_trip = False
+                    lines.append(f"{lab}" + (" - ON YOUR TRIP DATES" if in_trip else " (outside your dates)"))
+                urgent = any("ON YOUR TRIP" in l for l in lines)
+                send_ntfy(args.ntfy, "Jambo: site says another time is open",
+                          "Your times are full, but TableCheck now shows: " + "; ".join(lines),
+                          priority="urgent" if urgent else "high", tags="calendar")
+            seen_suggestions = set(suggested)
             if not found:
                 print("  nothing open yet.")
                 if REPORT_EVERY_CHECK and args.ntfy:
